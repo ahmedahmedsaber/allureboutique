@@ -530,3 +530,13 @@ Object.assign(window.I18N_AR, {
   'ADD GUEST ORDERS WITH THIS PHONE': 'إضافة طلبات الضيف بهذا الرقم',
   '{n} small copies made, {f} failed — press again to retry.': 'تم إنشاء {n} نسخة صغيرة، وفشلت {f} — اضغط مرة أخرى للمحاولة.',
 });
+
+// December 2026: set pieces without a full-set price
+Object.assign(window.I18N_AR, {
+  'CHOOSE YOUR PIECES': 'اختر القطع',
+  'Pick one or more — you pay for the pieces you choose.': 'اختر قطعة أو أكثر — تدفع ثمن القطع التي تختارها فقط.',
+  'Sell the full set for one price': 'بيع الطقم كاملاً بسعر واحد',
+  'Each piece has its own price (see Set pieces below).': 'لكل قطعة سعرها (انظر قطع الطقم بالأسفل).',
+  'No full-set price: the customer must pick at least one piece and pays the price of each piece they pick. The shop shows “From” the cheapest piece.': 'بدون سعر للطقم كاملاً: يختار العميل قطعة واحدة على الأقل ويدفع سعر كل قطعة يختارها. يعرض المتجر «يبدأ من» سعر أرخص قطعة.',
+  'Please enter a price for every piece.': 'من فضلك أدخل سعراً لكل قطعة.',
+});

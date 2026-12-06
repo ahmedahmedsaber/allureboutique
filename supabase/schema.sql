@@ -464,7 +464,9 @@ begin
                  where not exists (select 1 from jsonb_array_elements(p.options->'setParts') sp where sp->>'name' = x))
         then raise exception 'OPTION:%:parts', p.name; end if;
       all_parts := jsonb_array_length(p.options->'setParts');
-      if (select count(distinct x) from jsonb_array_elements_text(parts) x) < all_parts then
+      -- partial set → sum of the chosen pieces; "pieces only" products (no full-set price) always charge the sum
+      if (select count(distinct x) from jsonb_array_elements_text(parts) x) < all_parts
+         or p.options->>'fullSetPrice' = 'false' then
         select coalesce(sum((sp->>'price')::int), 0) into unit
         from jsonb_array_elements(p.options->'setParts') sp
         where sp->>'name' in (select jsonb_array_elements_text(parts));

@@ -261,6 +261,9 @@ Customers see each status change on their **My Orders** page or the **Track an O
 - **Photos:** every product photo and banner can be cropped before upload (✂ also re-crops an existing photo).
   - Product photos: **1200 × 1600 px** (portrait 3:4), at least 900 × 1200.
   - Every product photo also gets a **small copy** (600 px wide) when it's uploaded. The shop's product grids load the small copies, so pages open much faster on phones. For photos uploaded before December 2026, press **Speed up photos** once on the **Products** page. It makes the missing small copies. Until then, the shop shows the full photo.
+  - **Set pieces** (e.g. a photo of numbered bangles 1–5): add each piece with its own price. **Sell the full set for one price** decides what happens when a customer picks every piece:
+    - **On:** they pay the product's main price (the full-set price). Picking only some pieces costs the sum of those pieces.
+    - **Off:** there is no full-set price. The customer must pick at least one piece and always pays the sum of the pieces they pick. The shop shows "From" the cheapest piece.
   - Each product can also have a **size chart** image. The shop shows a "Size chart" button on the product page.
 - **InstaPay:** in **Settings**, add your InstaPay number **and** your InstaPay payment link. Customers see a "Pay with InstaPay link" button on the confirmation page and in their email.
 - **Reviews on the home page:** show or hide the average star rating and the number of reviews separately, in **Settings → Reviews on the home page**.

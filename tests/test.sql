@@ -348,6 +348,22 @@ set role authenticated; set request.jwt.claim.sub = '44444444-4444-4444-4444-444
 select pg_temp.expect_error($$select admin_delete_user('11111111-1111-1111-1111-111111111111')$$, 'FORBIDDEN');
 reset role;
 
+-- ═══ set pieces without a full-set price (December 2026) ═══
+reset role; update products set stock = 100 where id = 'soleil-set';
+select (select sum((sp->>'price')::int) from products, jsonb_array_elements(options->'setParts') sp where id = 'soleil-set') as all_sum,
+       (select price from products where id = 'soleil-set') as set_price \gset
+set role anon; set request.jwt.claim.sub = '';
+select pg_temp.ok((place_order(jsonb_build_object('customer', '{"name":"Full Set","email":"fs@x.com","phone":"01057000001"}'::jsonb, 'fulfil', 'pickup', 'payment', 'cod',
+  'items', jsonb_build_array(jsonb_build_object('id', 'soleil-set', 'qty', 1, 'opts', jsonb_build_object('parts', (select jsonb_agg(sp->'name') from products, jsonb_array_elements(options->'setParts') sp where id = 'soleil-set'))))))->>'total')::int = :set_price,
+  'full set price used when every piece is picked (default)');
+reset role; update products set options = options || '{"fullSetPrice": false}' where id = 'soleil-set';
+set role anon;
+select pg_temp.ok((place_order(jsonb_build_object('customer', '{"name":"All Pieces","email":"ap@x.com","phone":"01057000002"}'::jsonb, 'fulfil', 'pickup', 'payment', 'cod',
+  'items', jsonb_build_array(jsonb_build_object('id', 'soleil-set', 'qty', 1, 'opts', jsonb_build_object('parts', (select jsonb_agg(sp->'name') from products, jsonb_array_elements(options->'setParts') sp where id = 'soleil-set'))))))->>'total')::int = :all_sum,
+  'no full-set price: picking every piece charges the sum of the pieces');
+select pg_temp.expect_error($$select place_order('{"customer":{"name":"No Piece","email":"np@x.com","phone":"01057000003"},"fulfil":"pickup","payment":"cod","items":[{"id":"soleil-set","qty":1,"opts":{}}]}')$$, 'OPTION:');
+reset role;
+
 -- ═══ flood limits (December 2026) ═══
 reset role; update products set stock = 100 where id = 'noir';
 set role anon; set request.jwt.claim.sub = '';

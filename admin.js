@@ -439,6 +439,7 @@ function viewProductEdit(id) {
     p._ring = (o.ringSizes || []).join(', ');
     p._bag = (o.bagSizes || []).join(', ');
     p._parts = (o.setParts || []).map(x => ({ ar: '', ...x }));
+    p._setFull = o.fullSetPrice !== false;
     p._comes = (p.comesWith || []).join('\n');
     p._comesAr = (p.comesWithAr || []).join('\n');
     A.ui.edit = p; A.ui.editMsg = '';
@@ -459,7 +460,8 @@ function viewProductEdit(id) {
           <div><label for="pe-cat">${t('Category')}</label><select id="pe-cat" class="field" data-pe="cat" data-rerender="1">${cats.map(c => `<option value="${esc(c.name)}"${c.name === p.cat ? ' selected' : ''}>${esc(catLabel(c.name))}</option>`).join('')}</select></div>
           <div><label for="pe-sub">${t('Subcategory')}</label><select id="pe-sub" class="field" data-pe="sub"><option value="">${(cat.subs || []).length ? t('— choose —') : t('None')}</option>${(cat.subs || []).map(s => `<option value="${esc(s)}"${s === p.sub ? ' selected' : ''}>${esc(subLabel(p.cat, s))}</option>`).join('')}</select></div>
           ${f('stock', t('Pieces in stock'), 'number', 'min="0" step="1" required')}
-          ${f('price', p._parts.length ? t('Price (full set)') : t('Price ({cur})', { cur: cur() }), 'number', 'min="0" step="1" required')}
+          ${p._parts.length && !p._setFull ? `<div><label>${t('Price ({cur})', { cur: cur() })}</label><div class="hint" style="margin-top:12px">${t('Each piece has its own price (see Set pieces below).')}</div></div>`
+            : f('price', p._parts.length ? t('Price (full set)') : t('Price ({cur})', { cur: cur() }), 'number', 'min="0" step="1" required')}
           ${f('oldPrice', t('Old price — fill to show as sale'), 'number', 'min="0" step="1"')}
           <div class="full"><label for="pe-desc">${t('Description (English)')}</label><textarea id="pe-desc" class="field" dir="ltr" data-pe="desc" style="min-height:90px">${esc(p.desc)}</textarea></div>
         </div></div>
@@ -485,7 +487,8 @@ function viewProductEdit(id) {
           <label style="font-size:10px;color:var(--soft);display:block;margin-top:18px">${t('SET PIECES — each with its own price')}</label>
           <div class="rows" style="margin-top:8px">${p._parts.map((x, i) => `<div class="rowx c4"><input class="field" dir="ltr" placeholder="${t('Piece (e.g. Necklace)')}" data-part="${i}" data-k="name" value="${esc(x.name)}"><input class="field" dir="rtl" lang="ar" placeholder="${t('Arabic name')}" data-part="${i}" data-k="ar" value="${esc(x.ar || '')}"><input class="field" type="number" min="0" placeholder="${t('Price')}" data-part="${i}" data-k="price" value="${esc(x.price)}"><button type="button" class="rm" data-act="rmPart" data-i="${i}" aria-label="${t('Remove')}">✕</button></div>`).join('')}
             <button type="button" class="add-row" data-act="addPart">+ ${t('ADD SET PIECE')}</button></div>
-          ${p._parts.length ? `<div class="hint">${t('When all pieces are chosen, the customer pays the full-set price above.')}</div>` : ''}
+          ${p._parts.length ? `<div class="checks" style="margin-top:12px"><label><input type="checkbox" data-pe="_setFull" data-rerender="1"${p._setFull ? ' checked' : ''}> ${t('Sell the full set for one price')}</label></div>
+            <div class="hint">${p._setFull ? t('When all pieces are chosen, the customer pays the full-set price above.') : t('No full-set price: the customer must pick at least one piece and pays the price of each piece they pick. The shop shows “From” the cheapest piece.')}</div>` : ''}
         </div>
       </div>
       <div class="adm-grid">
@@ -529,10 +532,13 @@ function collectProduct() {
   if (list(p._bag).length) options.bagSizes = list(p._bag);
   const parts = p._parts.filter(x => x.name.trim()).map(x => ({ name: x.name.trim(), price: Math.round(+x.price || 0), ...(x.ar && x.ar.trim() ? { ar: x.ar.trim() } : {}) }));
   if (parts.length) options.setParts = parts;
+  if (parts.length && !p._setFull) options.fullSetPrice = false;
   const cat = (A.settings.categories || []).find(c => c.name === p.cat);
   return {
     ...p, id: p._new ? (slug(p.name) + '-' + slug(p.code)).replace(/-+$/, '') : p.id,
-    price: +p.price, oldPrice: p.oldPrice === '' || p.oldPrice == null ? 0 : +p.oldPrice, stock: +p.stock,
+    // pieces only: the product's price is its cheapest piece (used for "From", sorting and price filters)
+    price: options.fullSetPrice === false ? Math.min(...parts.map(x => x.price)) : +p.price,
+    oldPrice: options.fullSetPrice === false || p.oldPrice === '' || p.oldPrice == null ? 0 : +p.oldPrice, stock: +p.stock,
     comesWith: lines(p._comes), comesWithAr: lines(p._comesAr),
     nameAr: (p.nameAr || '').trim(), descAr: (p.descAr || '').trim(), materialAr: (p.materialAr || '').trim(), sizeAr: (p.sizeAr || '').trim(), colorAr: (p.colorAr || '').trim(),
     sub: (cat && (cat.subs || []).includes(p.sub)) ? p.sub : '',
@@ -1884,7 +1890,9 @@ const FORMS = {
   },
   product: async () => {
     const p = collectProduct(), e = A.ui.edit;
-    const err = !p.name.trim() ? t('Please enter a name.') : !String(p.code).trim() ? t('Please enter a code.') : !(p.price >= 0) || p.price === '' ? t('Please enter a price.')
+    const err = !p.name.trim() ? t('Please enter a name.') : !String(p.code).trim() ? t('Please enter a code.')
+      : p.options.fullSetPrice === false && p.options.setParts.some(x => !(x.price > 0)) ? t('Please enter a price for every piece.')
+      : !(p.price >= 0) || p.price === '' ? t('Please enter a price.')
       : !(p.stock >= 0) ? t('Please enter the stock.') : (p.oldPrice && p.oldPrice <= p.price) ? t('Old price should be higher than the price.') : '';
     if (err) { A.ui.editMsg = err; A.ui.editOk = false; return render(); }
     A.ui.saving = true; A.ui.editMsg = ''; render();
@@ -1957,7 +1965,15 @@ document.addEventListener('input', e => {
       if (ds.k === 'id') { const p = A.products.find(x => x.id === el.value); Object.assign(it, { id: el.value, unit: p ? p.price : it.unit, opts: {}, name: p && p.name, code: p && p.code }); render(); return; }
       if (ds.k === 'qty' || ds.k === 'unit') it[ds.k] = el.value; else { if (el.value) it.opts[ds.k] = el.value; else delete it.opts[ds.k]; }
     }
-    if (ds.op != null) { const it = d.items[+ds.op]; const parts = new Set(it.opts.parts || []); el.checked ? parts.add(el.value) : parts.delete(el.value); it.opts.parts = [...parts]; if (!it.opts.parts.length) delete it.opts.parts; }
+    if (ds.op != null) {
+      const it = d.items[+ds.op]; const parts = new Set(it.opts.parts || []); el.checked ? parts.add(el.value) : parts.delete(el.value); it.opts.parts = [...parts]; if (!it.opts.parts.length) delete it.opts.parts;
+      // fill in the price the shop would charge for these pieces (it can still be typed over)
+      const p = A.products.find(x => x.id === it.id), sp = (p && p.options && p.options.setParts) || [];
+      if (sp.length && it.opts.parts) {
+        it.unit = p.options.fullSetPrice !== false && it.opts.parts.length === sp.length ? p.price : sp.filter(x => it.opts.parts.includes(x.name)).reduce((a, x) => a + x.price, 0);
+        const u = document.querySelector(`[data-oi="${ds.op}"][data-k="unit"]`); if (u) u.value = it.unit;
+      }
+    }
     const sub = d.items.reduce((a, i) => a + (+i.unit || 0) * (+i.qty || 0), 0), tot = $('#oeTotal');
     if (tot) tot.textContent = money(Math.max(0, sub - (+d.discount || 0) + (+d.delivery_fee || 0)));
     return;

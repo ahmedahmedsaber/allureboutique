@@ -113,8 +113,12 @@ document.addEventListener('error', e => {
 const thumbStyle = (img, bg) => img ? `background:url('${esc(img)}') center/cover` : `background:${bg}`;
 
 // ───────────────────────── cart & pricing (display only — the server re-prices) ─────────────────────────
+// "pieces only": set pieces with no full-set price — the customer pays for the pieces they pick (product price = cheapest piece)
+const piecesOnly = p => !!(p && p.options && p.options.setParts && p.options.fullSetPrice === false);
+const priceText = p => piecesOnly(p) ? t('From {p}', { p: money(p.price) }) : money(p.price);
 function unitPrice(p, opts = {}) {
   const parts = p.options && p.options.setParts;
+  if (piecesOnly(p)) return parts.filter(x => (opts.parts || []).includes(x.name)).reduce((a, x) => a + x.price, 0);
   if (parts && opts.parts && opts.parts.length) {
     if (opts.parts.length === parts.length) return p.price;
     return parts.filter(x => opts.parts.includes(x.name)).reduce((a, x) => a + x.price, 0);
@@ -259,7 +263,7 @@ function card(p) {
     <div class="card-body">
       <div class="card-cat">${esc(prodCat(p))}</div>
       <div class="card-name">${esc(pName(p))}</div>
-      <div class="price">${p.oldPrice ? `<s>${money(p.oldPrice)}</s>` : ''}<span class="now${p.oldPrice ? ' red' : ''}">${money(p.price)}</span></div>
+      <div class="price">${p.oldPrice && !piecesOnly(p) ? `<s>${money(p.oldPrice)}</s>` : ''}<span class="now${p.oldPrice && !piecesOnly(p) ? ' red' : ''}">${priceText(p)}</span></div>
       <div class="code">#${esc(p.code)}</div>
     </div>
   </div>`;
@@ -555,9 +559,10 @@ function viewProduct(id) {
   if (o.letters) opts += grp(t('NECKLACE LETTER'), st.opts.letter, o.letters.map(l => `<button class="circ sm${st.opts.letter === l ? ' on' : ''}" data-act="opt" data-k="letter" data-v="${esc(l)}">${esc(l)}</button>`).join(''));
   if (o.setParts) {
     const chosen = st.opts.parts || [];
-    opts += grp(t('CHOOSE FROM SET'), chosen.length === o.setParts.length ? t('Full set') : chosen.length ? t('{n} selected', { n: chosen.length }) : '',
+    const only = piecesOnly(p);
+    opts += grp(only ? t('CHOOSE YOUR PIECES') : t('CHOOSE FROM SET'), !only && chosen.length === o.setParts.length ? t('Full set') : chosen.length ? t('{n} selected', { n: chosen.length }) : '',
       o.setParts.map(x => `<button class="set-part${chosen.includes(x.name) ? ' on' : ''}" data-act="part" data-v="${esc(x.name)}"><span class="n">${esc(optLbl(o.setParts, x.name))}</span><span class="p">${money(x.price)}</span></button>`).join(''))
-      + `<div class="muted" style="font-size:12px;margin-top:10px">${t('Pick one or more pieces — all {n} together: {p}.', { n: o.setParts.length, p: money(p.price) })}</div>`;
+      + `<div class="muted" style="font-size:12px;margin-top:10px">${only ? t('Pick one or more — you pay for the pieces you choose.') : t('Pick one or more pieces — all {n} together: {p}.', { n: o.setParts.length, p: money(p.price) })}</div>`;
   }
   if (o.ringSizes) opts += grp(t('RING SIZE'), st.opts.ringSize, o.ringSizes.map(s => `<button class="circ${st.opts.ringSize === String(s) ? ' on' : ''}" data-act="opt" data-k="ringSize" data-v="${esc(s)}">${esc(s)}</button>`).join(''));
   if (o.bagSizes) opts += grp(t('BAG SIZE'), st.opts.bagSize, o.bagSizes.map(s => `<button class="circ${st.opts.bagSize === s ? ' on' : ''}" data-act="opt" data-k="bagSize" data-v="${esc(s)}">${esc(s)}</button>`).join(''));
@@ -588,7 +593,7 @@ function viewProduct(id) {
       <div>
         <div class="pdp-cat">${esc(prodCat(p))}</div>
         <h1 class="pdp-h1">${esc(pName(p))}</h1>
-        <div class="pdp-price">${p.oldPrice && !o.setParts ? `<s>${money(p.oldPrice)}</s>` : ''}<span class="now"${p.oldPrice ? ' style="color:var(--sale)"' : ''}>${money(price)}</span>
+        <div class="pdp-price">${p.oldPrice && !o.setParts ? `<s>${money(p.oldPrice)}</s>` : ''}<span class="now"${p.oldPrice && !o.setParts ? ' style="color:var(--sale)"' : ''}>${piecesOnly(p) && !price ? priceText(p) : money(price)}</span>
           ${p.rating ? `<span class="stars">${stars(p.rating)}</span><span class="muted" style="font-size:12px">(${p.reviews})</span>` : ''}</div>
         <p class="pdp-desc">${esc(pDesc(p))}</p>
         <div class="specs">
@@ -664,7 +669,7 @@ function viewFavourites() {
   const rows = favs.map((p, i) => `<tr><td class="muted">${i + 1}</td>
     <td><div style="display:flex;gap:16px;align-items:center">${cartThumb(p)}
       <div><div class="nm" data-act="open" data-id="${p.id}">${esc(pName(p))}</div><div class="desc">#${esc(p.code)}<br>${esc(pMaterial(p))}<br>${[pSize(p), pColor(p)].filter(Boolean).map(esc).join(' · ')}</div></div></div></td>
-    <td class="num hide-sm">${p.oldPrice ? `<s class="muted">${money(p.oldPrice)}</s><br>` : ''}${money(p.price)}</td>
+    <td class="num hide-sm">${p.oldPrice && !piecesOnly(p) ? `<s class="muted">${money(p.oldPrice)}</s><br>` : ''}${priceText(p)}</td>
     <td>${p.inStock ? `<button class="btn btn-ink" style="padding:11px 16px;font-size:10px" data-act="quick" data-id="${p.id}">${t('ADD TO CART')}</button>` : `<span class="muted" style="font-size:12px">${t('Out of stock')}</span>`}</td>
     <td><button class="rm" data-act="fav" data-id="${p.id}" aria-label="${t('Remove')}">✕</button></td></tr>`).join('');
   return `${pageHead([[t('Home'), '#/'], [t('Favourites'), null]], t('My Favourites'), n1(favs.length, '{n} saved piece.', '{n} saved pieces.'))}
