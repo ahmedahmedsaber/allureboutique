@@ -61,7 +61,7 @@ select place_order('{"customer":{"name":"Someone Else","email":"other@example.co
 -- ═══ signed-in customer ═══
 reset role; set role authenticated; set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
 select pg_temp.ok(link_my_orders() = 0, 'nothing left to link at sign-in: the guest order joined the account on its own');
-select pg_temp.ok((select count(*) from orders) = 2, 'both guest orders with her phone joined her account (email not needed)');
+select pg_temp.ok((select count(*) from orders) = 1, 'only the guest order with her phone AND email joined her account (same phone, other email: not hers)');
 select pg_temp.expect_error($$update profiles set role = 'admin' where id = auth.uid()$$, 'permission denied');
 select pg_temp.expect_error($$update profiles set blocked = false where id = auth.uid()$$, 'permission denied');
 select pg_temp.expect_error($$select admin_customers()$$, 'FORBIDDEN');
@@ -83,8 +83,8 @@ insert into auth.users (id, email, raw_user_meta_data, email_confirmed_at) value
 select pg_temp.ok((select phone from profiles where id = '33333333-3333-3333-3333-333333333333') = '01027778888', 'sign-up phone saved as 01xxxxxxxxx');
 select pg_temp.ok((select count(*) from orders where user_id = '33333333-3333-3333-3333-333333333333') = 0, 'not linked before the email is confirmed');
 update auth.users set email_confirmed_at = now() where id = '33333333-3333-3333-3333-333333333333';
-select pg_temp.ok((select count(*) from orders where user_id = '33333333-3333-3333-3333-333333333333') = 3, 'confirming the email links every earlier guest order with that phone');
-select pg_temp.ok((select user_id from orders where order_no = :'lg3_r'::jsonb->>'order_no') is not null, 'same phone with another email is linked too');
+select pg_temp.ok((select count(*) from orders where user_id = '33333333-3333-3333-3333-333333333333') = 2, 'confirming the email links the earlier guest orders with that phone + email');
+select pg_temp.ok((select user_id from orders where order_no = :'lg3_r'::jsonb->>'order_no') is null, 'same phone with another email is NOT linked (a phone number proves nothing)');
 select pg_temp.ok((select changes->-1->>'type' from orders where order_no = :'lg_r'::jsonb->>'order_no') = 'linked', 'linking is noted on the order');
 set role anon; set request.jwt.claim.sub = '';
 select place_order('{"customer":{"name":"Laila","email":"LAILA@example.com","phone":"01027778888"},"fulfil":"pickup","payment":"cod","items":[{"id":"noir","qty":1}]}'::jsonb) as r \gset lg4_
@@ -151,7 +151,7 @@ set role authenticated; set request.jwt.claim.sub = '99999999-9999-9999-9999-999
 -- customers & blocking
 select admin_customers() as c \gset c_
 select pg_temp.ok(jsonb_array_length(:'c_c'::jsonb->'accounts') = 3 and not (:'c_c'::jsonb->'accounts')::text like '%owner@allure.com%', 'customers: 3 customer accounts, owner not listed');
-select pg_temp.ok((select (x->>'orders')::int from jsonb_array_elements(:'c_c'::jsonb->'accounts') x where x->>'email' = 'nour@example.com') = 2, 'customers: Nour has 2 linked orders');
+select pg_temp.ok((select (x->>'orders')::int from jsonb_array_elements(:'c_c'::jsonb->'accounts') x where x->>'email' = 'nour@example.com') = 1, 'customers: Nour has 1 linked order (the other used a different email)');
 select pg_temp.ok(jsonb_array_length(:'c_c'::jsonb->'guests') >= 2, 'customers: guest buyers grouped by phone');
 select admin_update_customer('11111111-1111-1111-1111-111111111111', '{"blocked":true,"blocked_reason":"fake orders","name":"Nour H."}');
 select pg_temp.expect_error($$select admin_update_customer('99999999-9999-9999-9999-999999999999', '{"blocked":true}')$$, 'FORBIDDEN');
@@ -213,9 +213,12 @@ reset role; set role authenticated; set request.jwt.claim.sub = '99999999-9999-9
 select pg_temp.ok(admin_invite_staff('Sara@Allure.com', 'Sara', array['orders.manage','bogus.perm']) = 'invited', 'owner invites a new staff member');
 select pg_temp.ok(admin_invite_staff('mariam@example.com', '', array['products.edit']) = 'promoted', 'an existing account becomes staff right away');
 reset role;
-insert into auth.users (id, email, raw_user_meta_data) values ('44444444-4444-4444-4444-444444444444', 'sara@allure.com', '{"name":"Sara"}');
+insert into auth.users (id, email, raw_user_meta_data, email_confirmed_at) values ('44444444-4444-4444-4444-444444444444', 'sara@allure.com', '{"name":"Sara"}', null);
+select pg_temp.ok((select role from profiles where id = '44444444-4444-4444-4444-444444444444') = 'customer', 'invite NOT applied before the email is confirmed');
+update auth.users set email_confirmed_at = now() where id = '44444444-4444-4444-4444-444444444444';
 select pg_temp.ok((select role || ':' || array_to_string(perms, ',') from profiles where id = '44444444-4444-4444-4444-444444444444') = 'admin:orders.manage,orders.view',
-  'invite applied on sign-up; unknown permission dropped, orders.view added');
+  'invite applied once the email is confirmed; unknown permission dropped, orders.view added');
+select pg_temp.ok(not exists (select 1 from staff_invites where email = 'sara@allure.com'), 'used invite is removed');
 set role authenticated; set request.jwt.claim.sub = '44444444-4444-4444-4444-444444444444';
 select pg_temp.ok(is_admin() and not is_owner(), 'staff is admin but not owner');
 select pg_temp.ok((select count(*) from orders) > 0, 'staff with orders.view sees orders');
@@ -294,7 +297,7 @@ select pg_temp.expect_error($$select admin_save_categories('[{"name":"A","subs":
 
 -- ═══ guests: correct details; link by hand ═══
 select pg_temp.ok(admin_update_guest('01055500001', '{"name":"Set Buyer Fixed","email":"fixed@x.com"}') = 1, 'guest details corrected on their orders');
-select pg_temp.ok(admin_link_orders('33333333-3333-3333-3333-333333333333', '01027778888') = 0, 'nothing left to link by hand');
+select pg_temp.ok(admin_link_orders('33333333-3333-3333-3333-333333333333', '01027778888') = 1, 'the owner can still link a same-phone, other-email order by hand');
 
 -- ═══ telegram: each staff member connects with one tap ═══
 reset role;
@@ -344,5 +347,26 @@ select pg_temp.ok((select count(*) from activity where entity = 'profiles' and a
 set role authenticated; set request.jwt.claim.sub = '44444444-4444-4444-4444-444444444444';
 select pg_temp.expect_error($$select admin_delete_user('11111111-1111-1111-1111-111111111111')$$, 'FORBIDDEN');
 reset role;
+
+-- ═══ flood limits (December 2026) ═══
+reset role; update products set stock = 100 where id = 'noir';
+set role anon; set request.jwt.claim.sub = '';
+select pg_temp.expect_error($$select place_order('{"customer":{"name":"X Y","email":"x@x.com","phone":"01055500003"},"fulfil":"pickup","items":[{"id":"noir","qty":1}]}')$$, 'INVALID:payment');
+select set_config('request.headers', '{"cf-connecting-ip":"203.0.113.7"}', false);
+select pg_temp.ok((select count(*) from generate_series(1, 6) i
+  where place_order(('{"customer":{"name":"Flood","email":"f' || i || '@x.com","phone":"0105600000' || i || '"},"fulfil":"pickup","payment":"cod","items":[{"id":"noir","qty":1}]}')::jsonb) is not null) = 6,
+  'six orders from one IP go through');
+select pg_temp.expect_error($$select place_order('{"customer":{"name":"Flood","email":"f7@x.com","phone":"01056000007"},"fulfil":"pickup","payment":"cod","items":[{"id":"noir","qty":1}]}')$$, 'TOO_MANY');
+select set_config('request.headers', '{"cf-connecting-ip":"203.0.113.8"}', false);
+select pg_temp.ok(place_order('{"customer":{"name":"Other","email":"o@x.com","phone":"01056000008"},"fulfil":"pickup","payment":"cod","items":[{"id":"noir","qty":1}]}') is not null, 'another IP is not affected');
+select pg_temp.ok((select count(*) from generate_series(1, 20) i where track_order('AL1', '0100') is null) = 20, '20 tracking lookups allowed');
+select pg_temp.expect_error($$select track_order('AL1', '0100')$$, 'TOO_MANY');
+select pg_temp.ok((select count(*) from generate_series(1, 30) i where check_promo('NOPE' || i) is null) = 30, '30 promo checks allowed');
+select pg_temp.expect_error($$select check_promo('ALLURE10')$$, 'TOO_MANY');
+select set_config('request.headers', '', false);
+reset role;
+select pg_temp.ok((select count(*) from net.calls where body->'to'->>0 = 'o@x.com') <= 1, 'confirmation email sent at most once here');
+select pg_temp.ok(not has_function_privilege('anon', 'public.rate_ok(text, int, interval)', 'execute')
+  and not has_function_privilege('authenticated', 'public.apply_staff_invite(uuid, text)', 'execute'), 'internal helpers not callable from the browser');
 
 \echo ALL TESTS PASSED

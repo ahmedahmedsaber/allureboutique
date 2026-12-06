@@ -51,12 +51,16 @@ You can run `schema.sql` again later, for example after an update. It keeps all 
 
    **This fixes "localhost" in confirmation emails.** When the shop's address isn't on the Redirect URLs list, Supabase falls back to the Site URL. If that is still `http://localhost:3000`, every link in the email points to localhost.
 2. In **Authentication → Sign In / Providers → Email**, choose how sign-up works:
-   - **Confirm email ON** (recommended): customers click a link in an email before they can sign in.
+   - **Confirm email ON** (strongly recommended): customers click a link in an email before they can sign in. Staff invites are only applied once the invited person confirms their email, so keep this ON. With it OFF, anyone who guesses an invited email could sign up with it.
    - **Confirm email OFF**: customers are signed in straight away.
 
 Guests can always check out without an account. They track their order with the order number and their phone number on the **Track an Order** page.
 
-**Earlier guest orders join the account automatically.** When a customer creates an account and confirms their email, every earlier guest order placed with the same phone number is added to their **My Orders**, whatever email was used. Later guest orders with that phone number go straight into the account too.
+**Earlier guest orders join the account automatically.** When a customer creates an account and confirms their email, every earlier guest order placed with the same phone number **and** the same email is added to their **My Orders**. Later guest orders with that phone number and email go straight into the account too.
+
+A phone number alone is never enough, because anyone can type someone else's number. If a customer used a different email as a guest, attach those orders by hand: open the customer's page in the dashboard and press **Add guest orders with this phone**.
+
+**Flood protection.** Each visitor (by internet address) can place up to 6 orders in 10 minutes and 20 a day, look up an order 20 times in 10 minutes, and try 30 discount codes in 10 minutes. Each email address gets at most 3 order-confirmation emails a day. Customers who hit a limit see "Too many attempts in a short time. Please wait a few minutes…".
 
 **One account per email and per phone number.** Sign-up refuses an email or phone number that already has an account, including the owner's and staff emails.
 
@@ -248,7 +252,7 @@ Customers see each status change on their **My Orders** page or the **Track an O
     - **Details & blocking:** edit their name, phone and a team-only note, or **Block** them. For guests, you can correct the name, email or phone on all their orders.
     - **Activity.**
   - **One account per phone number:** sign-up refuses a number that another account already uses (`010…`, `+20 10…` and `2010…` count as the same number). If two accounts shared a number before this update, both are marked **SHARED** in the list.
-  - **Guest orders join the account automatically** by phone number. This happens when the email is confirmed and on every later guest order with that number.
+  - **Guest orders join the account automatically** when both the phone number and the email match. This happens when the email is confirmed and on every later guest order with that phone and email.
   - **Deleting an account:** go to the customer's **Details & blocking** tab and press **Delete account**. This needs the "Delete customer accounts" permission. The login, saved addresses and reviews are removed. Their orders stay in your records as guest orders. Staff accounts are deleted from the **Team** page (owner only).
   - The owner and staff never appear in the Customers list.
   - A blocked account can't sign in to order and can't post reviews, and its phone number can't place orders, even as a guest. You can also block a phone number by itself.
@@ -256,6 +260,7 @@ Customers see each status change on their **My Orders** page or the **Track an O
 - **Export:** download an Excel file for any time range (to the minute). It has sheets for orders, order items, customers, products & sales, and reviews.
 - **Photos:** every product photo and banner can be cropped before upload (✂ also re-crops an existing photo).
   - Product photos: **1200 × 1600 px** (portrait 3:4), at least 900 × 1200.
+  - Every product photo also gets a **small copy** (600 px wide) when it's uploaded. The shop's product grids load the small copies, so pages open much faster on phones. For photos uploaded before December 2026, press **Speed up photos** once on the **Products** page. It makes the missing small copies. Until then, the shop shows the full photo.
   - Each product can also have a **size chart** image. The shop shows a "Size chart" button on the product page.
 - **InstaPay:** in **Settings**, add your InstaPay number **and** your InstaPay payment link. Customers see a "Pay with InstaPay link" button on the confirmation page and in their email.
 - **Reviews on the home page:** show or hide the average star rating and the number of reviews separately, in **Settings → Reviews on the home page**.

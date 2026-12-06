@@ -101,9 +101,15 @@ const icon = n => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="cur
 // product pictures: real photos when uploaded, otherwise the gradient placeholders
 const gallery = p => p.images && p.images.length ? p.images.map(u => ({ img: u }))
   : [p.bg, p.bg.replace('150deg', '210deg'), p.bg.replace('150deg', '95deg'), p.bg.replace('150deg', '320deg')].map(bg => ({ bg }));
+// product grids show the small copy of the photo; the full photo is only loaded on the product page
 const picture = (p, cls = 'bgfill') => p.images && p.images.length
-  ? `<img class="${cls} photo" src="${esc(p.images[0])}" alt="${esc(pName(p))}" loading="lazy">`
+  ? `<img class="${cls} photo" src="${esc(API.thumbUrl(p.images[0]))}" data-full="${esc(p.images[0])}" alt="${esc(pName(p))}" loading="lazy" decoding="async">`
   : `<div class="${cls}" style="background:${p.bg}"></div>`;
+// a photo whose small copy doesn't exist yet falls back to the full photo
+document.addEventListener('error', e => {
+  const el = e.target;
+  if (el && el.tagName === 'IMG' && el.dataset.full && el.getAttribute('src') !== el.dataset.full) el.src = el.dataset.full;
+}, true);
 const thumbStyle = (img, bg) => img ? `background:url('${esc(img)}') center/cover` : `background:${bg}`;
 
 // ───────────────────────── cart & pricing (display only — the server re-prices) ─────────────────────────
@@ -284,7 +290,7 @@ function renderHeader() {
       <button class="icon-btn" data-act="search" aria-label="${t('Search')}">${icon('search')}</button>
     </div>
     <button class="logo" data-act="go" data-href="#/" aria-label="${t('ALLURE Boutique — home')}">
-      <img class="logo-light" src="assets/logo-light.png" alt="ALLURE Boutique"><img class="logo-dark" src="assets/logo-dark.png" alt="ALLURE Boutique">
+      <img class="logo-light" src="assets/logo-light.webp" alt="ALLURE Boutique"><img class="logo-dark" src="assets/logo-dark.webp" alt="ALLURE Boutique">
     </button>
     <div class="hdr-right">
       <button class="theme-btn" data-act="theme" title="${t('Toggle theme')}"><span class="t-ico">${dark ? '☀' : '☾'}</span><span class="t-lbl">${dark ? t('NOIR') : t('IVORY')}</span></button>
@@ -337,7 +343,7 @@ function renderFooter() {
   const so = STORE.socials || {};
   $('#ftr').innerHTML = `<div class="ftr-grid">
       <div class="ftr-brand">
-        <img class="logo-light" src="assets/logo-light.png" alt="ALLURE Boutique"><img class="logo-dark" src="assets/logo-dark.png" alt="ALLURE Boutique">
+        <img class="logo-light" src="assets/logo-light.webp" alt="ALLURE Boutique"><img class="logo-dark" src="assets/logo-dark.webp" alt="ALLURE Boutique">
         <p>${t('A curated house of luxury accessories. Be different, anytime anywhere.')}</p>
         <div class="socials">
           ${so.facebook ? `<a href="${esc(so.facebook)}" target="_blank" rel="noopener" aria-label="Facebook">${icon('facebook')}</a>` : ''}
@@ -571,7 +577,7 @@ function viewProduct(id) {
         <div class="thumbs">${imgs.map((g, i) => `<button class="thumb${i === st.img ? ' on' : ''}" style="${thumbStyle(g.img, g.bg)}" data-act="img" data-i="${i}" aria-label="${t('Image {n}', { n: i + 1 })}"></button>`).join('')}</div>
         <div class="main-img">
           ${cur.img ? `<img class="bgfill photo" src="${esc(cur.img)}" alt="${esc(pName(p))}">` : `<div class="bgfill" style="background:${cur.bg}"></div>`}
-          <div class="watermark"><img src="assets/logo-mark.png" alt=""></div>
+          <div class="watermark"><img src="assets/logo-mark.webp" alt=""></div>
           <span class="counter">${st.img + 1}/${imgs.length}</span>
           <button class="card-fav${fav ? ' on' : ''}" data-act="fav" data-id="${p.id}" aria-label="${t('Favourite')}">${icon('heart')}</button>
           ${p.flags.new ? `<span class="pill new">${t('NEW')}</span>` : ''}

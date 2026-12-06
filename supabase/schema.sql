@@ -174,6 +174,7 @@ alter table public.orders add column if not exists changes   jsonb   not null de
 create index if not exists orders_user_idx    on public.orders(user_id);
 create index if not exists orders_phone_idx   on public.orders((customer->>'phone'));
 create index if not exists orders_created_idx on public.orders(created_at desc);
+create index if not exists orders_email_idx   on public.orders((lower(customer->>'email')));
 
 create table if not exists public.promo_codes (
   code       text primary key check (code = upper(code)),
@@ -194,6 +195,36 @@ create table if not exists public.reviews (
 );
 
 -- ─────────────────────────────── helpers ───────────────────────────────
+
+-- Rate limiting by visitor IP. Supabase passes the request headers to the database; Cloudflare's
+-- cf-connecting-ip can't be faked by the visitor. With no IP header (e.g. SQL Editor) limits are skipped.
+create table if not exists public.rate_hits (
+  key text not null,
+  at  timestamptz not null default now()
+);
+create index if not exists rate_hits_key_idx on public.rate_hits(key, at desc);
+alter table public.rate_hits enable row level security;
+revoke all on public.rate_hits from anon, authenticated;
+
+create or replace function public.client_ip()
+returns text language plpgsql stable as $$
+declare h json;
+begin
+  begin h := nullif(current_setting('request.headers', true), '')::json;
+  exception when others then return null; end;
+  return nullif(trim(coalesce(h->>'cf-connecting-ip', h->>'x-real-ip', split_part(coalesce(h->>'x-forwarded-for', ''), ',', 1))), '');
+end $$;
+
+-- true = allowed (and counted); false = this key already used p_max times within p_window
+create or replace function public.rate_ok(p_key text, p_max int, p_window interval)
+returns boolean language plpgsql security definer set search_path = public as $$
+begin
+  if p_key is null then return true; end if;
+  if (select count(*) from public.rate_hits where key = p_key and at > now() - p_window) >= p_max then return false; end if;
+  insert into public.rate_hits (key) values (p_key);
+  if random() < 0.01 then delete from public.rate_hits where at < now() - interval '2 days'; end if;
+  return true;
+end $$;
 
 -- phone numbers are stored as 01xxxxxxxxx: '+20 101 234 5678', '201012345678' and '010 1234 5678' are all the same number
 create or replace function public.norm_phone(p text)
@@ -231,12 +262,19 @@ begin
           coalesce(new.raw_user_meta_data->>'name', ''),
           public.norm_phone(new.raw_user_meta_data->>'phone'))
   on conflict (id) do nothing;
-  -- invited by the owner → becomes staff with the chosen permissions
+  -- invited by the owner → becomes staff, but only once the email is confirmed (see user_confirmed()),
+  -- so nobody can claim an invite by signing up first with that address
+  if new.email_confirmed_at is not null then perform public.apply_staff_invite(new.id, new.email); end if;
+  return new;
+end $$;
+
+create or replace function public.apply_staff_invite(p_user uuid, p_email text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
   update public.profiles p set role = 'admin', perms = i.perms, suspended = false,
          name = coalesce(nullif(p.name, ''), i.name)
-    from public.staff_invites i where p.id = new.id and i.email = lower(new.email) and p.role = 'customer';
-  delete from public.staff_invites where email = lower(new.email);
-  return new;
+    from public.staff_invites i where p.id = p_user and i.email = lower(p_email) and p.role = 'customer';
+  if found then delete from public.staff_invites where email = lower(p_email); end if;
 end $$;
 drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created after insert on auth.users
@@ -297,11 +335,19 @@ create trigger orders_before_update before update on public.orders for each row 
 
 -- ─────────────────────────────── checkout ───────────────────────────────
 
-create or replace function public.check_promo(p_code text)
+create or replace function public.promo_percent(p_code text)
 returns int language sql stable security definer set search_path = public as $$
   select percent from public.promo_codes
   where code = upper(trim(p_code)) and active and (expires_at is null or expires_at > now());
 $$;
+
+-- the shop's "apply code" button (limited, so codes can't be guessed by trying thousands)
+create or replace function public.check_promo(p_code text)
+returns int language plpgsql volatile security definer set search_path = public as $$
+begin
+  if not public.rate_ok('promo:' || public.client_ip(), 30, '10 minutes') then raise exception 'TOO_MANY'; end if;
+  return public.promo_percent(p_code);
+end $$;
 
 -- Places an order. Everything that matters (prices, stock, fees, discount) is
 -- recomputed here from the database — nothing the browser sends is trusted.
@@ -343,7 +389,7 @@ begin
   if v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'INVALID:email'; end if;
   if v_phone !~ '^01[0125][0-9]{8}$' then raise exception 'INVALID:phone'; end if;
   if v_phone2 <> '' and v_phone2 !~ '^01[0125][0-9]{8}$' then raise exception 'INVALID:phone2'; end if;
-  if v_pay not in ('cod','instapay') then raise exception 'INVALID:payment'; end if;
+  if coalesce(v_pay, '') not in ('cod','instapay') then raise exception 'INVALID:payment'; end if;
 
   -- blocked customers (account or phone) can't order online
   if exists (select 1 from public.blocked_phones where phone in (v_phone, nullif(v_phone2, '')))
@@ -351,9 +397,14 @@ begin
     raise exception 'BLOCKED';
   end if;
 
-  -- simple flood guard
-  if (select count(*) from public.orders where customer->>'phone' = v_phone and created_at > now() - interval '10 minutes') >= 5 then
+  -- flood guards: per phone, per email, and per visitor IP (phones and emails can be made up)
+  if (select count(*) from public.orders where customer->>'phone' = v_phone and created_at > now() - interval '10 minutes') >= 5
+     or (select count(*) from public.orders where lower(customer->>'email') = v_email and created_at > now() - interval '10 minutes') >= 5 then
     raise exception 'RATE_LIMIT';
+  end if;
+  if not public.rate_ok('order:' || public.client_ip(), 6, '10 minutes')
+     or not public.rate_ok('order-day:' || public.client_ip(), 20, '1 day') then
+    raise exception 'TOO_MANY';
   end if;
 
   -- delivery
@@ -433,7 +484,7 @@ begin
   end loop;
 
   if v_promo is not null then
-    pct := public.check_promo(v_promo);
+    pct := public.promo_percent(v_promo);
     if pct is null then raise exception 'INVALID:promo'; end if;
     disc := round(sub * pct / 100.0);
   end if;
@@ -461,15 +512,17 @@ end $$;
 
 -- Guest tracking: order number + the phone used at checkout.
 create or replace function public.track_order(p_order_no text, p_phone text)
-returns jsonb language sql stable security definer set search_path = public as $$
-  select jsonb_build_object('order_no', order_no, 'status', status, 'history', history, 'created_at', created_at,
+returns jsonb language plpgsql volatile security definer set search_path = public as $$
+begin
+  if not public.rate_ok('track:' || public.client_ip(), 20, '10 minutes') then raise exception 'TOO_MANY'; end if;
+  return (select jsonb_build_object('order_no', order_no, 'status', status, 'history', history, 'created_at', created_at,
                             'items', items, 'total', total, 'subtotal', subtotal, 'discount', discount,
                             'delivery_fee', delivery_fee, 'payment', payment, 'payment_status', payment_status,
                             'fulfil', fulfil, 'address', address)
   from public.orders
   where order_no = upper(trim(p_order_no))
-    and customer->>'phone' = regexp_replace(coalesce(p_phone, ''), '\s', '', 'g');
-$$;
+    and customer->>'phone' = regexp_replace(coalesce(p_phone, ''), '\s', '', 'g'));
+end $$;
 
 -- ─────────────────────────────── Telegram notifications ───────────────────────────────
 -- Bot token + chat id live in Supabase Vault (see SETUP.md). They never reach the browser.
@@ -685,40 +738,40 @@ alter table public.reviews     enable row level security;
 drop policy if exists settings_read  on public.settings;
 drop policy if exists settings_write on public.settings;
 create policy settings_read  on public.settings for select using (true);
-create policy settings_write on public.settings for update using (public.is_admin()) with check (public.is_admin());   -- which parts: settings_guard()
+create policy settings_write on public.settings for update using ((select public.is_admin())) with check ((select public.is_admin()));   -- which parts: settings_guard()
 
 drop policy if exists products_read   on public.products;
 drop policy if exists products_insert on public.products;
 drop policy if exists products_update on public.products;
 drop policy if exists products_delete on public.products;
-create policy products_read   on public.products for select using (active or public.is_admin());
-create policy products_insert on public.products for insert with check (public.can('products.edit'));
-create policy products_update on public.products for update using (public.can('products.edit')) with check (public.can('products.edit'));
-create policy products_delete on public.products for delete using (public.can('products.edit'));
+create policy products_read   on public.products for select using (active or (select public.is_admin()));
+create policy products_insert on public.products for insert with check ((select public.can('products.edit')));
+create policy products_update on public.products for update using ((select public.can('products.edit'))) with check ((select public.can('products.edit')));
+create policy products_delete on public.products for delete using ((select public.can('products.edit')));
 
 drop policy if exists profiles_read   on public.profiles;
 drop policy if exists profiles_update on public.profiles;
-create policy profiles_read   on public.profiles for select using (id = auth.uid() or public.can('customers.view'));
-create policy profiles_update on public.profiles for update using (id = auth.uid()) with check (id = auth.uid());
+create policy profiles_read   on public.profiles for select using (id = (select auth.uid()) or (select public.can('customers.view')));
+create policy profiles_update on public.profiles for update using (id = (select auth.uid())) with check (id = (select auth.uid()));
 
 drop policy if exists orders_read   on public.orders;
 drop policy if exists orders_update on public.orders;
-create policy orders_read   on public.orders for select using (user_id = auth.uid() or public.can('orders.view'));
-create policy orders_update on public.orders for update using (public.can('orders.manage')) with check (public.can('orders.manage'));
+create policy orders_read   on public.orders for select using (user_id = (select auth.uid()) or (select public.can('orders.view')));
+create policy orders_update on public.orders for update using ((select public.can('orders.manage'))) with check ((select public.can('orders.manage')));
 
 drop policy if exists promo_admin on public.promo_codes;
-create policy promo_admin on public.promo_codes for all using (public.can('promos.edit')) with check (public.can('promos.edit'));
+create policy promo_admin on public.promo_codes for all using ((select public.can('promos.edit'))) with check ((select public.can('promos.edit')));
 
 drop policy if exists reviews_read   on public.reviews;
 drop policy if exists reviews_insert on public.reviews;
 drop policy if exists reviews_update on public.reviews;
 drop policy if exists reviews_delete on public.reviews;
-create policy reviews_read   on public.reviews for select using (approved or user_id = auth.uid() or public.can('reviews.manage'));
+create policy reviews_read   on public.reviews for select using (approved or user_id = (select auth.uid()) or (select public.can('reviews.manage')));
 create policy reviews_insert on public.reviews for insert to authenticated
-  with check (user_id = auth.uid() and approved = false
-              and not exists (select 1 from public.profiles where id = auth.uid() and blocked));
-create policy reviews_update on public.reviews for update using (public.can('reviews.manage')) with check (public.can('reviews.manage'));
-create policy reviews_delete on public.reviews for delete using (public.can('reviews.manage'));
+  with check (user_id = (select auth.uid()) and approved = false
+              and not exists (select 1 from public.profiles where id = (select auth.uid()) and blocked));
+create policy reviews_update on public.reviews for update using ((select public.can('reviews.manage'))) with check ((select public.can('reviews.manage')));
+create policy reviews_delete on public.reviews for delete using ((select public.can('reviews.manage')));
 
 -- table access for the browser roles (RLS above decides which rows)
 grant usage on schema public to anon, authenticated;
@@ -764,11 +817,11 @@ drop policy if exists product_images_admin_insert on storage.objects;
 drop policy if exists product_images_admin_update on storage.objects;
 drop policy if exists product_images_admin_delete on storage.objects;
 create policy product_images_admin_insert on storage.objects for insert to authenticated
-  with check (bucket_id = 'product-images' and (public.can('products.edit') or public.can('settings.edit') or public.can('categories.edit')));
+  with check (bucket_id = 'product-images' and ((select public.can('products.edit')) or (select public.can('settings.edit')) or (select public.can('categories.edit'))));
 create policy product_images_admin_update on storage.objects for update to authenticated
-  using (bucket_id = 'product-images' and (public.can('products.edit') or public.can('settings.edit') or public.can('categories.edit')));
+  using (bucket_id = 'product-images' and ((select public.can('products.edit')) or (select public.can('settings.edit')) or (select public.can('categories.edit'))));
 create policy product_images_admin_delete on storage.objects for delete to authenticated
-  using (bucket_id = 'product-images' and (public.can('products.edit') or public.can('settings.edit') or public.can('categories.edit')));
+  using (bucket_id = 'product-images' and ((select public.can('products.edit')) or (select public.can('settings.edit')) or (select public.can('categories.edit'))));
 
 -- ─────────────────────────────── realtime ───────────────────────────────
 -- Dashboard hears new orders instantly; customers see their status change live.
@@ -809,6 +862,7 @@ begin
   if char_length(v) < 8 or char_length(s) < 8 then return; end if;
   if public.is_admin() then return; end if;                                   -- the owner's own browsing isn't counted
   if (select count(*) from public.events where visitor = v and created_at > now() - interval '1 hour') >= 300 then return; end if;
+  if not public.rate_ok('event:' || public.client_ip(), 600, '1 hour') then return; end if;   -- visitor ids are made up by the browser
   insert into public.events (visitor, session, type, path, product_id, referrer, device)
   values (v, s, p->>'type', left(coalesce(p->>'path', ''), 200), left(nullif(p->>'product_id', ''), 100),
           left(coalesce(p->>'referrer', ''), 100),
@@ -878,8 +932,8 @@ grant  execute on function public.admin_insights(int) to authenticated;
 alter table public.blocked_phones enable row level security;
 drop policy if exists blocked_phones_admin on public.blocked_phones;
 drop policy if exists blocked_phones_read on public.blocked_phones;
-create policy blocked_phones_read  on public.blocked_phones for select using (public.can('customers.view'));
-create policy blocked_phones_admin on public.blocked_phones for all using (public.can('customers.block')) with check (public.can('customers.block'));
+create policy blocked_phones_read  on public.blocked_phones for select using ((select public.can('customers.view')));
+create policy blocked_phones_admin on public.blocked_phones for all using ((select public.can('customers.block'))) with check ((select public.can('customers.block')));
 revoke all on public.blocked_phones from anon;
 grant select, insert, update, delete on public.blocked_phones to authenticated;   -- RLS limits this to admins
 
@@ -1068,7 +1122,8 @@ begin
   return p_blocked;
 end $$;
 
--- Guest orders join an account automatically when the phone number matches (one account per phone).
+-- Guest orders join an account automatically when BOTH the phone number and the (confirmed) email match.
+-- The phone alone is never proof: anyone can type someone else's number.
 -- Runs on its own: when an account is created or confirmed, when its phone changes, and when a guest
 -- order comes in for a phone + email that already has an account. The shop also calls link_my_orders() at sign-in.
 create or replace function public.link_orders_for(p_user uuid)
@@ -1081,7 +1136,7 @@ begin
   if coalesce(ph, '') = '' then return 0; end if;
   update public.orders set user_id = p_user,
          changes = changes || jsonb_build_array(jsonb_build_object('at', now(), 'type', 'linked', 'note', ''))
-  where user_id is null and public.norm_phone(customer->>'phone') = ph;
+  where user_id is null and public.norm_phone(customer->>'phone') = ph and lower(customer->>'email') = lower(em);
   get diagnostics n = row_count;
   return n;
 end $$;
@@ -1106,7 +1161,10 @@ create trigger profiles_link_orders after insert or update of phone on public.pr
 create or replace function public.user_confirmed()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  if new.email_confirmed_at is not null and old.email_confirmed_at is null then perform public.link_orders_for(new.id); end if;
+  if new.email_confirmed_at is not null and old.email_confirmed_at is null then
+    perform public.apply_staff_invite(new.id, new.email);
+    perform public.link_orders_for(new.id);
+  end if;
   return null;
 end $$;
 drop trigger if exists on_auth_user_confirmed on auth.users;
@@ -1120,7 +1178,7 @@ begin
   if new.user_id is null then
     select p.id into new.user_id from public.profiles p join auth.users u on u.id = p.id
     where p.role = 'customer' and p.phone <> '' and p.phone = public.norm_phone(new.customer->>'phone')
-      and u.email_confirmed_at is not null
+      and u.email_confirmed_at is not null and lower(u.email) = lower(new.customer->>'email')
     limit 1;
   end if;
   return new;
@@ -1232,7 +1290,7 @@ end $$;
 create or replace function public.order_email()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  if coalesce(new.customer->>'email', '') <> '' then
+  if coalesce(new.customer->>'email', '') <> '' and public.rate_ok('email:' || lower(new.customer->>'email'), 3, '1 day') then
     perform public.send_email(new.customer->>'email',
       case when new.lang = 'ar' then 'تأكيد طلبك ' || new.order_no || ' — ألور بوتيك' else 'Your ALLURE order ' || new.order_no end,
       public.order_email_html(new));
@@ -1336,9 +1394,11 @@ end $$;
 
 -- sign-up form: is this number free? (true / false only)
 create or replace function public.phone_available(p_phone text)
-returns boolean language sql stable security definer set search_path = public as $$
-  select not exists (select 1 from public.profiles where phone = public.norm_phone(p_phone) and public.norm_phone(p_phone) <> '');
-$$;
+returns boolean language plpgsql volatile security definer set search_path = public as $$
+begin
+  if not public.rate_ok('avail:' || public.client_ip(), 40, '10 minutes') then raise exception 'TOO_MANY'; end if;
+  return not exists (select 1 from public.profiles where phone = public.norm_phone(p_phone) and public.norm_phone(p_phone) <> '');
+end $$;
 
 -- ───────────── saved addresses ─────────────
 create or replace function public.address_before_save()
@@ -1361,9 +1421,9 @@ alter table public.addresses enable row level security;
 drop policy if exists addresses_own on public.addresses;
 drop policy if exists addresses_staff_read on public.addresses;
 drop policy if exists addresses_staff_write on public.addresses;
-create policy addresses_own on public.addresses for all using (user_id = auth.uid()) with check (user_id = auth.uid());
-create policy addresses_staff_read on public.addresses for select using (public.can('customers.view'));
-create policy addresses_staff_write on public.addresses for all using (public.can('customers.edit')) with check (public.can('customers.edit'));
+create policy addresses_own on public.addresses for all using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+create policy addresses_staff_read on public.addresses for select using ((select public.can('customers.view')));
+create policy addresses_staff_write on public.addresses for all using ((select public.can('customers.edit'))) with check ((select public.can('customers.edit')));
 revoke all on public.addresses from anon;
 grant select, insert, update, delete on public.addresses to authenticated;
 
@@ -1458,7 +1518,7 @@ end $$;
 alter table public.activity enable row level security;
 drop policy if exists activity_read on public.activity;
 create policy activity_read on public.activity for select using (
-  public.can('activity.view') or actor = auth.uid() or (entity = 'orders' and public.can('orders.view')));
+  (select public.can('activity.view')) or actor = (select auth.uid()) or (entity = 'orders' and (select public.can('orders.view'))));
 revoke all on public.activity from anon, authenticated;
 grant select on public.activity to authenticated;
 
@@ -1669,12 +1729,17 @@ end $$;
 
 -- sign-up form: is this email free? (an owner or staff email can never become a customer account)
 create or replace function public.email_available(p_email text)
-returns boolean language sql stable security definer set search_path = public as $$
-  select not exists (select 1 from auth.users where lower(email) = lower(trim(coalesce(p_email, ''))))
+returns boolean language plpgsql volatile security definer set search_path = public as $$
+begin
+  if not public.rate_ok('avail:' || public.client_ip(), 40, '10 minutes') then raise exception 'TOO_MANY'; end if;
+  return not exists (select 1 from auth.users where lower(email) = lower(trim(coalesce(p_email, ''))))
      and not exists (select 1 from public.staff_invites where email = lower(trim(coalesce(p_email, ''))));
-$$;
+end $$;
 
 revoke execute on function public.admin_delete_user(uuid) from public, anon;
+revoke execute on function public.rate_ok(text, int, interval)       from public, anon, authenticated;
+revoke execute on function public.apply_staff_invite(uuid, text)     from public, anon, authenticated;
+revoke execute on function public.promo_percent(text)                from public, anon, authenticated;
 grant  execute on function public.admin_delete_user(uuid) to authenticated;
 grant  execute on function public.email_available(text) to anon, authenticated;
 

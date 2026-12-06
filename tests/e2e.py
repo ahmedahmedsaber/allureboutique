@@ -156,8 +156,10 @@ with sync_playwright() as p:
     ok(psql("select array_length(images,1) || ',' || (size_chart <> '') from products where code='111'") == '1,true', 'product saved with cropped photo and size chart')
     from PIL import Image as _I
     stored = [os.path.join(dp, f) for dp, _, fs in os.walk(os.environ.get('GATEWAY_STORAGE', '/tmp/allure-test-storage')) for f in fs if 'size-chart' not in dp]
-    newest = max(stored, key=os.path.getmtime); w, h = _I.open(newest).size
+    photo = max([f for f in stored if '.thumb.' not in f], key=os.path.getmtime); w, h = _I.open(photo).size
     ok(abs(w / h - 0.75) < 0.02, f'uploaded product photo cropped to 3:4 ({w}×{h})')
+    small = photo.rsplit('.', 1)[0] + '.thumb.webp'
+    ok(os.path.exists(small) and _I.open(small).size[0] <= 600, 'a small copy (≤ 600 px) is saved next to the photo for the shop grids')
 
     # pages: custom policy text
     nav(pg, 'PAGES'); pg.wait_for_selector('[data-page=en]')

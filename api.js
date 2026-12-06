@@ -10,6 +10,11 @@ const sb = ready ? window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_A
 }) : null;
 
 const unwrap = ({ data, error }) => { if (error) throw error; return data; };
+
+// Small copy of a product photo (about 600 px, made when the photo is uploaded), used in product grids.
+// Photos uploaded before small copies existed fall back to the full photo (see the shop's image error handler).
+const thumbUrl = url => /\/product-images\/.+\.(jpe?g|png|webp)$/i.test(url || '') && !/\.thumb\.webp$/i.test(url)
+  ? url.replace(/\.(jpe?g|png|webp)$/i, '.thumb.webp') : url;
 const siteUrl = () => location.origin + location.pathname;
 
 // database row ⇄ app shape
@@ -53,6 +58,7 @@ function errMessage(e) {
   if (code === 'NOT_FOUND') return t('One of the pieces in your cart is no longer available. Please update your cart.');
   if (code === 'OPTION') return t('Please choose the {what} for “{name}”.', { what: t(opts[b] || 'options'), name: a });
   if (code === 'EMPTY_CART') return t('Your cart is empty.');
+  if (code === 'TOO_MANY') return t('Too many attempts in a short time. Please wait a few minutes and try again, or contact us on WhatsApp.');
   if (code === 'RATE_LIMIT') return t('Too many orders from this number in a short time. Please wait a few minutes or contact us on WhatsApp.');
   if (code === 'FORBIDDEN') return t('You don’t have permission to do that.');
   if (code === 'PHONE_TAKEN' || /Database error saving new user/i.test(m)) return t('This phone number already belongs to another account. Sign in to that account, or use a different number.');
@@ -72,7 +78,7 @@ function errMessage(e) {
 }
 
 const API = {
-  ready, sb, errMessage, fromRow, toRow,
+  ready, sb, errMessage, fromRow, toRow, thumbUrl,
 
   // ── catalogue ──
   async catalog() {
@@ -122,7 +128,10 @@ const API = {
 
   // ── orders ──
   async placeOrder(payload) { return unwrap(await sb.rpc('place_order', { payload })); },
-  async myOrders() { return unwrap(await sb.from('orders').select('*').order('created_at', { ascending: false })); },
+  async myOrders() {
+    const s = await API.auth.session(); if (!s) return [];
+    return unwrap(await sb.from('orders').select('*').eq('user_id', s.user.id).order('created_at', { ascending: false }));
+  },
   async trackOrder(orderNo, phone) { return unwrap(await sb.rpc('track_order', { p_order_no: orderNo, p_phone: phone })); },
   async checkPromo(code) { return unwrap(await sb.rpc('check_promo', { p_code: code })); },
   async linkMyOrders() { return unwrap(await sb.rpc('link_my_orders')); },
@@ -160,9 +169,18 @@ const API = {
       unwrap(await sb.storage.from('product-images').upload(path, file, { cacheControl: '31536000', upsert: false, contentType: file.type }));
       return sb.storage.from('product-images').getPublicUrl(path).data.publicUrl;
     },
+    // saves the small copy next to a photo: <photo>.thumb.webp (a JPEG inside on browsers that can't make WebP)
+    async uploadThumb(url, blob) {
+      const marker = '/product-images/'; const i = url.indexOf(marker); const t = thumbUrl(url);
+      if (i < 0 || t === url) return null;
+      const path = decodeURIComponent(t.slice(i + marker.length));
+      unwrap(await sb.storage.from('product-images').upload(path, blob, { cacheControl: '31536000', upsert: true, contentType: blob.type || 'image/webp' }));
+      return t;
+    },
     async removeImage(url) {
       const marker = '/product-images/'; const i = url.indexOf(marker); if (i < 0) return;
-      await sb.storage.from('product-images').remove([decodeURIComponent(url.slice(i + marker.length))]);
+      const paths = [url, thumbUrl(url)].filter((u, k, a) => a.indexOf(u) === k).map(u => decodeURIComponent(u.slice(i + marker.length)));
+      await sb.storage.from('product-images').remove(paths);
     },
     async reviews() { return unwrap(await sb.from('reviews').select('*').order('created_at', { ascending: false })); },
     async setReviewApproved(id, approved) { return unwrap(await sb.from('reviews').update({ approved }).eq('id', id)); },

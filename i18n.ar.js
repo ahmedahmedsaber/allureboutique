@@ -518,3 +518,15 @@ Object.assign(window.I18N_AR, {
   'RESEND CONFIRMATION EMAIL': 'إعادة إرسال إيميل التأكيد', '(the link works for a limited time)': '(الرابط صالح لفترة محدودة)',
   'If this account still needs confirming, a new link is on its way to {email}.': 'إذا كان الحساب ما زال يحتاج تأكيداً، فرابط جديد في الطريق إلى {email}.',
 });
+
+// December 2026: faster photos, flood protection
+Object.assign(window.I18N_AR, {
+  'Too many attempts in a short time. Please wait a few minutes and try again, or contact us on WhatsApp.': 'محاولات كثيرة في وقت قصير. من فضلك انتظر بضع دقائق ثم حاول مرة أخرى، أو تواصل معنا على واتساب.',
+  'SPEED UP PHOTOS': 'تسريع الصور',
+  'Makes small copies of product photos so the shop loads faster on phones.': 'ينشئ نسخاً صغيرة من صور المنتجات ليفتح المتجر أسرع على الموبايل.',
+  'Checking photos… {a} of {b}': 'جارٍ فحص الصور… {a} من {b}',
+  'All {n} photos have small copies ({m} new).': 'كل الصور ({n}) لها نسخ صغيرة ({m} جديدة).',
+  'Guest orders with this phone but another email are only added when you confirm they belong to this customer.': 'طلبات الضيف بنفس الرقم وبريد مختلف لا تُضاف إلا بعد أن تتأكد أنها لهذا العميل.',
+  'ADD GUEST ORDERS WITH THIS PHONE': 'إضافة طلبات الضيف بهذا الرقم',
+  '{n} small copies made, {f} failed — press again to retry.': 'تم إنشاء {n} نسخة صغيرة، وفشلت {f} — اضغط مرة أخرى للمحاولة.',
+});

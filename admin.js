@@ -143,7 +143,7 @@ function shell(page, body) {
   const counts = { orders: unseen(), reviews: pendingReviews(), insights: A.live.online };
   return `<div class="adm">
     <aside class="adm-side${A.ui.side ? ' open' : ''}">
-      <div class="brand"><img class="logo-light" src="assets/logo-light.png" alt="ALLURE Boutique"><img class="logo-dark" src="assets/logo-dark.png" alt="ALLURE Boutique"><span>${isOwnerAcc() ? t('OWNER DASHBOARD') : t('STAFF DASHBOARD')}</span></div>
+      <div class="brand"><img class="logo-light" src="assets/logo-light.webp" alt="ALLURE Boutique"><img class="logo-dark" src="assets/logo-dark.webp" alt="ALLURE Boutique"><span>${isOwnerAcc() ? t('OWNER DASHBOARD') : t('STAFF DASHBOARD')}</span></div>
       <nav class="adm-nav">${NAV.filter(n => n[2]()).map(([k, l]) => `<button class="${page === k ? 'on' : ''}" data-act="go" data-href="#/${k}">${t(l)}${counts[k] ? `<span class="cnt${k === 'insights' ? ' live' : ''}">${k === 'insights' ? '● ' : ''}${counts[k]}</span>` : ''}</button>`).join('')}</nav>
       <div class="foot">
         <a href="index.html?preview=1" target="_blank" rel="noopener">${t('VIEW SHOP')} ↗</a>
@@ -155,7 +155,7 @@ function shell(page, body) {
     </aside>
     <div style="min-width:0">
       <div class="adm-top"><button class="icon-btn" data-act="side" aria-label="${t('Menu')}">☰</button>
-        <img class="logo-light" src="assets/logo-light.png" alt="ALLURE"><img class="logo-dark" src="assets/logo-dark.png" alt="ALLURE">
+        <img class="logo-light" src="assets/logo-light.webp" alt="ALLURE"><img class="logo-dark" src="assets/logo-dark.webp" alt="ALLURE">
         ${can('orders.view') ? `<button class="icon-btn" data-act="go" data-href="#/orders" aria-label="${t('Orders')}" style="font-size:12px">${counts.orders ? `<span class="pill2 awaiting">${t('{n} NEW', { n: counts.orders })}</span>` : t('ORDERS')}</button>` : '<span></span>'}</div>
       <main class="adm-main">${body}</main>
     </div>
@@ -404,8 +404,10 @@ function viewProducts() {
   const cats = (A.settings.categories || []).map(x => x.name);
   const low = A.products.filter(p => p.active && p.stock <= 2).length;
   const flagLbl = { sale: 'SALE', best: 'BEST', new: 'NEW' };
-  return head(t('Products'), t('{a} in the shop · {b} hidden', { a: A.products.filter(p => p.active).length, b: A.products.filter(p => !p.active).length }) + (low ? ` · <span class="bad">${t('{n} low on stock', { n: low })}</span>` : ''),
-      `<button class="btn btn-gold" data-act="go" data-href="#/products/new">+ ${t('ADD PRODUCT')}</button>`) + `
+  return head(t('Products'), t('{a} in the shop · {b} hidden', { a: A.products.filter(p => p.active).length, b: A.products.filter(p => !p.active).length }) + (low ? ` · <span class="bad">${t('{n} low on stock', { n: low })}</span>` : '')
+        + (A.ui.thumbMsg ? ` · <span>${esc(A.ui.thumbMsg)}</span>` : ''),
+      `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-line" data-act="makeThumbs"${A.ui.thumbBusy ? ' disabled' : ''} title="${t('Makes small copies of product photos so the shop loads faster on phones.')}">${t('SPEED UP PHOTOS')}</button>
+       <button class="btn btn-gold" data-act="go" data-href="#/products/new">+ ${t('ADD PRODUCT')}</button></div>`) + `
     <div class="atools"><input class="field" id="pq" type="search" placeholder="${t('Search name or code')}" value="${esc(A.ui.pq)}">
       <select class="field" id="pcat"><option value="">${t('All categories')}</option>${cats.map(n => `<option value="${esc(n)}"${c === n ? ' selected' : ''}>${esc(catLabel(n))}</option>`).join('')}</select></div>
     ${list.length ? `<div class="atbl-wrap"><table class="atbl"><thead><tr><th></th><th>${t('PRODUCT')}</th><th class="hide-m">${t('CATEGORY')}</th><th class="num">${t('PRICE')}</th><th class="num">${t('STOCK')}</th><th class="hide-m">${t('SHOWN AS')}</th><th>${t('SHOP')}</th></tr></thead><tbody>
@@ -1052,7 +1054,9 @@ function viewCustomer(k, tab) {
              <button class="btn btn-danger btn-sm" style="height:44px" data-act="${isAcc ? 'blockAcc' : 'blockGuest'}" data-id="${esc(key)}">${t('BLOCK')}</button></div>`}
       </div>
       ${isAcc ? `<div class="adm-card mt"><h3>${t('GUEST ORDERS')}</h3>
-        <p class="note" style="margin:10px 0 0">${t('Guest orders placed with this phone number are added to this account automatically.')}</p></div>` : ''}
+        <p class="note" style="margin:10px 0 0">${t('Guest orders with the same phone AND email join this account automatically once the email is confirmed.')}</p>
+        ${phone && can('customers.edit') && can('orders.edit') ? `<p class="note" style="margin:10px 0">${t('Guest orders with this phone but another email are only added when you confirm they belong to this customer.')}</p>
+          <button class="btn btn-line btn-sm" data-act="linkGuest" data-id="${esc(key)}" data-p="${esc(phone)}">${t('ADD GUEST ORDERS WITH THIS PHONE')}</button>` : ''}</div>` : ''}
       ${isAcc && can('customers.delete') ? `<div class="adm-card mt"><h3>${t('DELETE ACCOUNT')}</h3>
         <p class="note" style="margin-top:10px">${t('Removes the login, saved addresses and reviews. Their orders stay in your records as guest orders.')}</p>
         ${A.ui.delUser === key ? `<div class="actions"><button class="btn btn-danger btn-sm" data-act="userDelete" data-id="${esc(key)}">${t('CONFIRM — DELETE ACCOUNT')}</button><button class="btn btn-line btn-sm" data-act="userDeleteNo">${t('KEEP')}</button></div>`
@@ -1476,7 +1480,7 @@ function cropImage(src, { title, hint = '', ratios = [['3:4', 3 / 4]], maxSide =
     };
   });
 }
-const PRODUCT_CROP = () => ({ title: t('Crop product photo'), hint: t('Recommended: {size} (portrait 3:4).', { size: '1200 × 1600 px' }), ratios: [['3:4 (recommended)', 3 / 4], ['1:1', 1], ['Free', NaN]], maxSide: 1600 });
+const PRODUCT_CROP = () => ({ thumb: true, title: t('Crop product photo'), hint: t('Recommended: {size} (portrait 3:4).', { size: '1200 × 1600 px' }), ratios: [['3:4 (recommended)', 3 / 4], ['1:1', 1], ['Free', NaN]], maxSide: 1600 });
 const BANNER_CROP = () => ({ title: t('Crop banner'), hint: t('Recommended: {size}.', { size: '2400 × 1100 px' }), ratios: [['Banner 24:11', 24 / 11], ['Free', NaN]], maxSide: 2400 });
 const CAT_CROP = () => ({ title: t('Crop category picture'), hint: t('Recommended: {size} (portrait 3:4).', { size: '900 × 1200 px' }), ratios: [['3:4 (recommended)', 3 / 4], ['Free', NaN]], maxSide: 1400 });
 const CHART_CROP = () => ({ title: t('Crop size chart'), hint: t('Keep the whole table readable.'), ratios: [['Free', NaN], ['1:1', 1]], maxSide: 2000 });
@@ -1490,7 +1494,47 @@ async function cropAndUpload(fileOrUrl, opts, folder) {
   if (r === null) return null;
   const file = r === 'orig' ? await shrink(original instanceof File ? original : new File([original], 'photo.jpg', { type: original.type || 'image/jpeg' }), opts.maxSide)
     : new File([r], 'photo.jpg', { type: 'image/jpeg' });
-  return API.admin.uploadImage(file, folder);
+  const url = await API.admin.uploadImage(file, folder);
+  if (opts.thumb) await addThumb(url, file);
+  return url;
+}
+
+// small copy (600 px wide) that the shop's product grids load instead of the full photo
+function makeThumb(blob, width = 600) {
+  return new Promise(res => {
+    const img = new Image(), url = URL.createObjectURL(blob);
+    img.onload = () => {
+      const k = Math.min(1, width / img.width);
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      const g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      // Safari can't make WebP: it hands back a PNG, so use a JPEG there instead
+      c.toBlob(b => (b && b.type === 'image/webp') ? res(b) : c.toBlob(j => res(j), 'image/jpeg', 0.8), 'image/webp', 0.8);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); res(null); };
+    img.src = url;
+  });
+}
+async function addThumb(url, blob) {
+  try { const th = await makeThumb(blob); if (th) await API.admin.uploadThumb(url, th); return true; }
+  catch (e) { return false; }   // the shop falls back to the full photo
+}
+// one-off: make small copies for photos uploaded before they existed
+async function makeMissingThumbs() {
+  const urls = [...new Set(A.products.flatMap(p => p.images || []))].filter(u => API.thumbUrl(u) !== u);
+  let made = 0, failed = 0, done = 0;
+  for (const u of urls) {
+    done++; A.ui.thumbMsg = t('Checking photos… {a} of {b}', { a: done, b: urls.length }); render();
+    let have = false;
+    try { have = (await fetch(API.thumbUrl(u), { method: 'HEAD', cache: 'no-store' })).ok; } catch (e) { /* treat as missing */ }
+    if (have) continue;
+    try {
+      const full = await fetch(u, { cache: 'no-store' });
+      if (!full.ok) { failed++; continue; }
+      (await addThumb(u, await full.blob())) ? made++ : failed++;
+    } catch (e) { failed++; }
+  }
+  return { made, failed, total: urls.length };
 }
 
 // ───────────────────────── email setup (notifications page) ─────────────────────────
@@ -1510,7 +1554,7 @@ function emailCard() {
 function viewLogin(denied) {
   const l = A.ui.login;
   return `<div class="login"><div class="box">
-    <img class="logo-light" src="assets/logo-light.png" alt="ALLURE Boutique"><img class="logo-dark" src="assets/logo-dark.png" alt="ALLURE Boutique">
+    <img class="logo-light" src="assets/logo-light.webp" alt="ALLURE Boutique"><img class="logo-dark" src="assets/logo-dark.webp" alt="ALLURE Boutique">
     <div class="eyebrow">${t('OWNER DASHBOARD')}</div>
     ${denied ? `<p class="page-sub" style="font-size:14px">${A.profile && A.profile.suspended ? t('Access for this account ({email}) is paused. Ask the main owner to turn it back on.', { email: esc(A.profile.email) }) : t('This account ({email}) is not an owner account.', { email: esc(A.profile && A.profile.email) })}</p>
       <button class="btn btn-line btn-block" style="margin-top:18px" data-act="signOut">${t('SIGN IN WITH ANOTHER ACCOUNT')}</button>
@@ -1574,6 +1618,15 @@ function render() {
 const setDeep = (o, path, v) => { const k = path.split('.'); k.slice(0, -1).forEach(x => { o = o[x] = o[x] || {}; }); o[k[k.length - 1]] = v; };
 const sMsg = (msg, ok) => { A.ui.sMsg = msg; A.ui.sOk = !!ok; };
 const ACT = {
+  makeThumbs: async () => {
+    if (A.ui.thumbBusy) return;
+    A.ui.thumbBusy = true; render();
+    const r = await makeMissingThumbs();
+    A.ui.thumbBusy = false;
+    A.ui.thumbMsg = r.failed ? t('{n} small copies made, {f} failed — press again to retry.', { n: r.made, f: r.failed })
+                             : t('All {n} photos have small copies ({m} new).', { n: r.total, m: r.made });
+    render();
+  },
   go: el => { closeAll(); const h = el.dataset.href; if (h.startsWith('#/products/') && A.ui.edit && A.ui.edit._key !== decodeURIComponent(h.split('/')[2])) A.ui.edit = null; if (h === '#/products') A.ui.edit = null; if (location.hash === h) render(); else location.hash = h; },
   side: () => { A.ui.side = !A.ui.side; $('.adm-side').classList.toggle('open', A.ui.side); $('#scrim').classList.toggle('open', A.ui.side); },
   closeAll,
