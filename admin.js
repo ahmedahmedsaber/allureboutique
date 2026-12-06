@@ -1515,14 +1515,18 @@ function makeThumb(blob, width = 600) {
     img.src = url;
   });
 }
+let thumbErr = '';
 async function addThumb(url, blob) {
-  try { const th = await makeThumb(blob); if (th) await API.admin.uploadThumb(url, th); return true; }
-  catch (e) { return false; }   // the shop falls back to the full photo
+  try {
+    const th = await makeThumb(blob);
+    if (!th) { thumbErr = thumbErr || 'could not read the photo'; return false; }
+    await API.admin.uploadThumb(url, th); return true;
+  } catch (e) { thumbErr = thumbErr || (e && e.message) || String(e); return false; }   // the shop falls back to the full photo
 }
 // one-off: make small copies for photos uploaded before they existed
 async function makeMissingThumbs() {
   const urls = [...new Set(A.products.flatMap(p => p.images || []))].filter(u => API.thumbUrl(u) !== u);
-  let made = 0, failed = 0, done = 0;
+  let made = 0, failed = 0, done = 0; thumbErr = '';
   for (const u of urls) {
     done++; A.ui.thumbMsg = t('Checking photos… {a} of {b}', { a: done, b: urls.length }); render();
     let have = false;
@@ -1530,11 +1534,11 @@ async function makeMissingThumbs() {
     if (have) continue;
     try {
       const full = await fetch(u, { cache: 'no-store' });
-      if (!full.ok) { failed++; continue; }
+      if (!full.ok) { failed++; thumbErr = thumbErr || 'photo download ' + full.status; continue; }
       (await addThumb(u, await full.blob())) ? made++ : failed++;
-    } catch (e) { failed++; }
+    } catch (e) { failed++; thumbErr = thumbErr || (e && e.message) || String(e); }
   }
-  return { made, failed, total: urls.length };
+  return { made, failed, total: urls.length, error: thumbErr };
 }
 
 // ───────────────────────── email setup (notifications page) ─────────────────────────
@@ -1623,7 +1627,7 @@ const ACT = {
     A.ui.thumbBusy = true; render();
     const r = await makeMissingThumbs();
     A.ui.thumbBusy = false;
-    A.ui.thumbMsg = r.failed ? t('{n} small copies made, {f} failed — press again to retry.', { n: r.made, f: r.failed })
+    A.ui.thumbMsg = r.failed ? t('{n} small copies made, {f} failed — press again to retry.', { n: r.made, f: r.failed }) + (r.error ? ' (' + r.error + ')' : '')
                              : t('All {n} photos have small copies ({m} new).', { n: r.total, m: r.made });
     render();
   },

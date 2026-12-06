@@ -174,7 +174,9 @@ const API = {
       const marker = '/product-images/'; const i = url.indexOf(marker); const t = thumbUrl(url);
       if (i < 0 || t === url) return null;
       const path = decodeURIComponent(t.slice(i + marker.length));
-      unwrap(await sb.storage.from('product-images').upload(path, blob, { cacheControl: '31536000', upsert: true, contentType: blob.type || 'image/webp' }));
+      // plain upload, not upsert: Supabase only allows upsert with a SELECT policy on storage, and photos are public instead
+      const { error } = await sb.storage.from('product-images').upload(path, blob, { cacheControl: '31536000', upsert: false, contentType: blob.type || 'image/webp' });
+      if (error && !/exists|duplicate/i.test(error.message || '')) throw error;
       return t;
     },
     async removeImage(url) {
